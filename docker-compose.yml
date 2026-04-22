@@ -1,0 +1,121 @@
+services:
+  react_client:
+    build:
+      context: ./web_client
+      dockerfile: Dockerfile.dev
+      network: host
+    ports:
+      - "3000:3000"
+    depends_on:
+      - nginx-gateway
+    environment:
+      - NODE_ENV=development
+      - FAST_REFRESH=true
+      - CHOKIDAR_USEPOLLING=true
+      - REACT_APP_NOTES_SERVER_BASE_URL=http://localhost:80
+      - REACT_APP_AUTH_SERVER_BASE_URL=http://localhost:80
+    volumes:
+      - ./web_client:/app
+      - /app/node_modules
+    networks:
+      - microservices
+
+  nginx-gateway:
+    build:
+      context: ./api_gateway
+      network: host
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - auth_service
+      - notes_service
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+    volumes:
+      - ./api_gateway/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./api_gateway/lua-scripts:/app/lua:ro
+    networks:
+      - microservices
+
+  auth_service:
+    build:
+      context: ./auth_service
+      network: host
+    depends_on:
+      pg:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8083
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ACCESS_EXPIRY: 2m
+      STORAGE_HOST: pg
+      STORAGE_USER: pgsql_user
+      STORAGE_USER_PWD: pgsql_user_pwd
+      STORAGE_DB_NAME: app_db
+    networks:
+      - microservices
+
+  notes_service:
+    build:
+      context: ./notes_service
+      network: host
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8082
+      STORAGE_HOST: mongodb
+      STORAGE_USER: mongo_user
+      STORAGE_USER_PWD: mongo_user_pwd
+      STORAGE_DB_NAME: notes
+    networks:
+      - microservices
+
+  pg:
+    image: postgres:15
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_pwd
+      POSTGRES_DB: app_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/postgresql/initdb.sql:/docker-entrypoint-initdb.d/initdb.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 30s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - microservices
+
+  mongodb:
+    image: mongo:8.2.7
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: mongo_admin
+      MONGO_INITDB_ROOT_PASSWORD: mongo_admin_pwd
+    volumes:
+      - mongo_data:/data/db
+      - ./db/mongodb/init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
+    command: mongod --bind_ip_all --quiet --logpath /dev/null 
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')", "-u", "mongo_admin", "-p", "mongo_admin_pwd", "--authenticationDatabase", "admin"]
+      interval: 30s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - microservices
+
+volumes:
+  postgres_data:
+  mongo_data:         
+
+networks:
+  microservices:
+    driver: bridge

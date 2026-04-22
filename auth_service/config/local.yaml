@@ -1,0 +1,13 @@
+http_server:
+  host: "localhost"
+  port: "8083"
+  timeout: 4s
+  idle_timeout: 30s
+
+storage:
+  db_name: "postgres"
+  user: "postgres"
+  password: "postgres"
+
+jwt:
+  jwt_secret: "qwerty"
